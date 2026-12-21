@@ -1,0 +1,55 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{db}/documents {
+    function signed() { return request.auth != null; }
+    // Owner = akun yang mendaftar pertama kali dengan username starlite_owner
+    function isOwner() { return signed() && request.auth.token.email == 'starlite_owner@starlite.app'; }
+    function mine() { return signed() && request.resource.data.uid == request.auth.uid; }
+    function own() { return signed() && resource.data.uid == request.auth.uid; }
+
+    match /users/{id} {
+      allow read: if signed();
+      allow create: if isOwner() || (mine()
+        && id.matches('^[a-z0-9_.]{3,24}$') && id != 'starlite_owner'
+        && request.resource.data.coin == 0 && request.resource.data.ver == 0
+        && request.resource.data.ban == 0 && request.resource.data.fol == 0);
+      // Pengguna hanya boleh ubah profil sendiri; koin hanya boleh berkurang (kirim hadiah).
+      allow update: if isOwner() || (own() && request.resource.data.uid == resource.data.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','bio','av','cover','fl','coin'])
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['coin'])
+            || (request.resource.data.coin < resource.data.coin && request.resource.data.coin >= 0)));
+      allow delete: if isOwner();
+    }
+    match /posts/{id} {
+      allow read: if signed();
+      allow create: if mine();
+      allow update: if isOwner() || (own() && mine());
+      allow delete: if isOwner() || own();
+    }
+    match /likes/{id} { allow read: if signed(); allow create, update: if mine(); allow delete: if own() || isOwner(); }
+    match /bms/{id}   { allow read: if signed(); allow create, update: if mine(); allow delete: if own() || isOwner(); }
+    match /rps/{id}   { allow read: if signed(); allow create, update: if mine(); allow delete: if own() || isOwner(); }
+    match /cms/{id}   { allow read: if signed(); allow create: if mine(); allow delete: if own() || isOwner(); }
+
+    // Pesan pribadi: hanya dua peserta yang bisa membaca
+    match /msgs/{id} {
+      allow read: if signed() && request.auth.uid in resource.data.mem;
+      allow create: if mine() && request.auth.uid in request.resource.data.mem && request.resource.data.mem.size() == 2;
+      allow delete: if isOwner();
+    }
+
+    match /lives/{h} {
+      allow read: if signed();
+      allow create: if mine();
+      allow update: if own();
+      allow delete: if own() || isOwner();
+      match /peers/{v} {
+        allow read, write: if signed() && (
+          request.auth.uid == get(/databases/$(db)/documents/lives/$(h)).data.uid
+          || request.auth.uid == (resource != null ? resource.data.uid : request.resource.data.uid));
+      }
+      match /chat/{m}  { allow read: if signed(); allow create: if mine(); allow delete: if own() || isOwner(); }
+      match /gifts/{m} { allow read: if signed(); allow create: if mine(); }
+    }
+  }
+}
